@@ -1,0 +1,7 @@
+{
+  "name": "pvz2-ge-linux",
+  "productName": "PvZ2 Gardendless",
+  "version": "0.16.44",
+  "main": "main.js",
+  "private": true
+}

@@ -1,0 +1,15 @@
+# Local installers, extracted assets and personal desktop shortcuts
+*.[eE][xX][eE]
+*.asar
+*.7z
+*.zip
+/game*/
+/.pvz2-*/
+/linux/audio.json
+/audio.json
+/*.desktop
+__pycache__/
+*.pyc
+/dist/
+/.build/
+*.flatpak

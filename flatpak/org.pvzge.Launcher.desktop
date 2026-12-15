@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Gardendless Launcher
+Comment=Set up and play PvZ2 Gardendless using your Windows installer
+Exec=gardendless
+Icon=org.pvzge.Launcher
+Terminal=false
+Categories=Game;StrategyGame;
