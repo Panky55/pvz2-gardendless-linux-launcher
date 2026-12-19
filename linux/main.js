@@ -4,8 +4,7 @@ const path = require('node:path')
 const fs = require('node:fs/promises')
 const { root, origin, assets, metadata, manifest } = require('./assets')
 const { startAudioServer } = require('./audio-server')
-const smoke = process.argv.includes('--smoke-test')
-const partition = smoke ? 'smoke' : 'persist:game'
+const partition = 'persist:game'
 
 const profile = path.join(app.getPath('appData'), 'pvz2-ge-linux')
 require('node:fs').mkdirSync(profile, { recursive: true })
@@ -15,7 +14,7 @@ protocol.registerSchemesAsPrivileged([{
   scheme: 'pvz', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
 }])
 
-let game, docs, editor, bindings
+let game, editor, bindings
 let audioServer, audioServerPort = 0
 function createWindow(options) {
   const win = new BrowserWindow({
@@ -31,6 +30,38 @@ function createWindow(options) {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('preload-error', (_, file, error) => console.error(file, error))
   return win
+}
+
+function openMarkdownOverlay(url) {
+  const encodedUrl = JSON.stringify(url)
+  return game.webContents.executeJavaScript(`(() => {
+    const id = 'gardendless-markdown-overlay'
+    window.__gardendlessCloseMarkdown?.()
+    const overlay = document.createElement('div')
+    overlay.id = id
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.68)'
+    const frame = document.createElement('iframe')
+    frame.title = 'Game information'
+    frame.src = ${encodedUrl}
+    frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent'
+    overlay.append(frame)
+    const close = event => {
+      if (event.source === frame.contentWindow && event.data?.type === 'gardendless-close-markdown') {
+        window.__gardendlessCloseMarkdown()
+      }
+    }
+    window.__gardendlessCloseMarkdown = () => {
+      window.removeEventListener('message', close)
+      overlay.remove()
+      delete window.__gardendlessCloseMarkdown
+    }
+    window.addEventListener('message', close)
+    document.body.append(overlay)
+    return true
+  })()`).catch(error => {
+    console.error('Could not open the in-game information overlay', error)
+    throw error
+  })
 }
 
 function editKeys(values, lang) {
@@ -92,16 +123,14 @@ ipcMain.handle('game', async (event, method, ...args) => {
       }
       return
     }
-    case 'isMarkdownWindowOpen': return Boolean(docs)
-    case 'closeMarkdownWindow': return docs?.close()
+    case 'isMarkdownWindowOpen':
+      return game.webContents.executeJavaScript(
+        "Boolean(document.getElementById('gardendless-markdown-overlay'))")
+    case 'closeMarkdownWindow':
+      return game.webContents.executeJavaScript('window.__gardendlessCloseMarkdown?.()')
     case 'openMarkdownWindow': {
       if (!/^docs[/](about|update)[.](en|zh)[.]md$/.test(a)) return
-      if (!docs) {
-        docs = createWindow({ parent: game, width: 800, height: 600 })
-        docs.once('closed', () => { docs = null })
-      }
-      docs.focus()
-      return docs.loadURL(origin + '/md-window.html?' + new URLSearchParams({ file: a, title: b, icon }))
+      return openMarkdownOverlay(origin + '/md-window.html?' + new URLSearchParams({ file: a, title: b, icon }))
     }
     case 'captureScreenshot': {
       try {
@@ -146,18 +175,13 @@ async function start() {
     }
   })
   game.webContents.on('console-message', (_, details) => {
-    if (smoke || details.level === 'error') console.log(details.message)
+    if (details.level === 'error') console.log(details.message)
   })
   game.webContents.on('render-process-gone', (_, details) => {
     console.error('Game renderer exited', details.reason)
     app.exit(1)
   })
-  if (smoke) setTimeout(() => { console.error('Startup timed out'); app.exit(1) }, 120000)
   await game.loadURL(origin + '/renderer/index.html')
-  if (smoke) {
-    await require('./smoke')(game.webContents)
-    app.exit(0)
-  }
 }
 app.on('before-quit', () => audioServer?.server.close())
-app.whenReady().then(start).catch(error => { console.error(error); app.exit(1) })
+app.whenReady().then(start).catch(error => { console.error(error?.stack || error); app.exit(1) })

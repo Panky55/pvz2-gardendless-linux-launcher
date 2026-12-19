@@ -53,6 +53,8 @@ class Launcher(Adw.Application):
         box.append(self.message)
         self.spinner = Gtk.Spinner(visible=False)
         box.append(self.spinner)
+        self.progressbar = Gtk.ProgressBar(show_text=True, visible=False, hexpand=True)
+        box.append(self.progressbar)
         group = Adw.PreferencesGroup()
         box.append(group)
         self.build = Adw.ActionRow(title='Game files')
@@ -66,7 +68,8 @@ class Launcher(Adw.Application):
         self.updates.add_suffix(self.check)
         group.add(self.updates)
         self.launch = Gtk.Button(label='Launch Game', css_classes=['pill', 'suggested-action'])
-        self.launch.connect('clicked', lambda *_: self.task('Game running…', play, lambda _: None))
+        self.launch.connect('clicked', lambda *_: self.task(
+            'Game running…', play, lambda _: None, hide_window_when_busy=True))
         box.append(self.launch)
         self.link = Gtk.LinkButton(uri=f'{GAME_RELEASES}/tag/v{TESTED}', label='Get the tested installer on GitHub',
                                    halign=Gtk.Align.CENTER)
@@ -98,6 +101,7 @@ class Launcher(Adw.Application):
         self.spinner.set_visible(self.busy)
         self.spinner.set_spinning(self.busy)
         if not self.busy:
+            self.progressbar.set_visible(False)
             if not version:
                 message = 'Choose your Windows setup .exe to get started. Setup needs 3 GiB free and extracts files without running the installer.'
             elif untested_game(self.state):
@@ -106,18 +110,27 @@ class Launcher(Adw.Application):
                 message = 'Ready to play. The installer matches the tested build.'
             self.message.set_label(message)
 
-    def task(self, message, work, done):
+    def task(self, message, work, done, show_spinner=True, hide_window_when_busy=False):
         self.busy = True
+        self.progressbar.set_visible(False)
         self.refresh()
         self.message.set_label(message)
+        self.spinner.set_visible(show_spinner)
+        self.spinner.set_spinning(show_spinner)
+        if hide_window_when_busy:
+            self.window.set_visible(False)
 
         def finish(result, error):
             self.busy = False
             self.refresh()
-            if error:
-                self.message.set_label(error)
-            else:
-                done(result)
+            try:
+                if error:
+                    self.message.set_label(error)
+                else:
+                    done(result)
+            finally:
+                if hide_window_when_busy:
+                    self.window.present()
 
         def worker():
             try:
@@ -127,6 +140,20 @@ class Launcher(Adw.Application):
             else:
                 GLib.idle_add(finish, result, None)
         threading.Thread(target=worker, daemon=True).start()
+
+    def update_progress(self, message, completed=None, total=None):
+        self.message.set_label(message)
+        if completed is None or total is None:
+            self.progressbar.set_visible(False)
+            self.spinner.set_visible(False)
+            self.spinner.set_spinning(False)
+            return
+        fraction = completed / total if total else 1.0
+        fraction = min(1.0, max(0.0, fraction))
+        self.progressbar.set_fraction(fraction)
+        self.progressbar.set_text(f'{fraction:.0%}')
+        self.progressbar.set_visible(True)
+        self.spinner.set_visible(False)
 
     def select_file(self, _button):
         file_filter = Gtk.FileFilter(name='Windows installer (.exe)')
@@ -152,8 +179,10 @@ class Launcher(Adw.Application):
 
     def confirm(self, path, digest):
         def setup():
-            progress = lambda text: GLib.idle_add(self.message.set_label, text)
-            self.task('Preparing setup…', lambda: install(path, digest, progress), lambda _: None)
+            progress = lambda text, completed=None, total=None: GLib.idle_add(
+                self.update_progress, text, completed, total)
+            self.task('Preparing setup…', lambda: install(path, digest, progress), lambda _: None,
+                      show_spinner=False)
 
         mismatch = digest != TESTED_SHA256
         if not mismatch and not self.state:

@@ -64,7 +64,10 @@ async function check() {
   const suffix = await load(manifest.UI_Tick_0, { Range: 'bytes=-7' })
   assert.equal(suffix.status, 206)
   assert.equal((await suffix.arrayBuffer()).byteLength, 7)
-  assert((await read('/md-window.html')).includes('docs.js'))
+  const markdownWindow = await read('/md-window.html')
+  assert(markdownWindow.includes('docs.js'))
+  assert(markdownWindow.includes('class="close-btn"'))
+  assert(markdownWindow.includes('border: 2px solid #4CAF50;'))
   assert((await read('/keybind-window.html')).includes('keybindAPI'))
   console.log('Linux asset and preload checks passed')
 }

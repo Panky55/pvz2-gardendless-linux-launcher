@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parent
@@ -23,7 +24,7 @@ def extract_member(seven_zip, archive, member, destination):
         raise ValueError(f'Missing or empty {member} in {archive.name}')
 
 
-def unpack_asar(archive, destination):
+def unpack_asar(archive, destination, progress=None):
     length = archive.stat().st_size
     with archive.open('rb') as stream:
         # The first pickle holds the byte length of the second, a JSON string pickle.
@@ -34,7 +35,20 @@ def unpack_asar(archive, destination):
             raise ValueError('Invalid or oversized ASAR header')
         tree = json.loads(stream.read(size))
 
+        def total_size(entries):
+            return sum(total_size(entry['files']) if 'files' in entry else int(entry['size'])
+                       for entry in entries.values())
+
+        total = total_size(tree['files'])
+        completed = 0
+        last_reported = 0
+        last_time = time.monotonic()
+        report_step = max(1, total // 200)
+        if progress:
+            progress(0, total)
+
         def unpack(folder, entries):
+            nonlocal completed, last_reported, last_time
             count = 0
             folder.mkdir()
             for name, entry in entries.items():
@@ -58,14 +72,24 @@ def unpack_asar(archive, destination):
                             raise ValueError(f'Truncated ASAR file {path}')
                         digest.update(chunk)
                         output.write(chunk)
+                        completed += len(chunk)
                         remaining -= len(chunk)
+                        if progress and completed - last_reported >= report_step:
+                            now = time.monotonic()
+                            if now - last_time >= 0.1 or completed == total:
+                                progress(completed, total)
+                                last_reported = completed
+                                last_time = now
                 integrity = entry['integrity']
                 if integrity['algorithm'] != 'SHA256' or digest.hexdigest() != integrity['hash']:
                     raise ValueError(f'SHA-256 verification failed for {path}')
                 count += 1
             return count
 
-        return unpack(destination, tree['files'])
+        count = unpack(destination, tree['files'])
+        if progress and last_reported != total:
+            progress(total, total)
+        return count
 
 
 def main():

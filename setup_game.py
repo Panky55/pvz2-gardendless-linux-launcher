@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -79,6 +80,57 @@ def installer_hash(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def extract_archive_member(source, member, destination, progress):
+    try:
+        listing = subprocess.run(['bsdtar', '-tvf', source, member], check=True,
+                                 capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = getattr(exc, 'stderr', '') or ''
+        detail = detail.strip()[:250]
+        raise ValueError(detail or f'Could not read {member} from the installer.') from exc
+    size = None
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) >= 6 and fields[-1] == member:
+            try:
+                size = int(fields[-5])
+            except ValueError:
+                continue
+            break
+    if size is None or size <= 0:
+        raise ValueError(f'Could not determine the size of {member} in the installer.')
+
+    progress('Reading the game archive…', 0, size)
+    result = subprocess.Popen(['bsdtar', '-xOf', source, member],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE)
+    completed = 0
+    last_reported = 0
+    last_time = time.monotonic()
+    report_step = max(1, size // 200)
+    try:
+        with destination.open('xb') as output:
+            while chunk := result.stdout.read(1024 * 1024):
+                output.write(chunk)
+                completed += len(chunk)
+                if completed - last_reported >= report_step:
+                    now = time.monotonic()
+                    if now - last_time >= 0.1 or completed >= size:
+                        progress('Reading the game archive…', completed, size)
+                        last_reported, last_time = completed, now
+        error = result.stderr.read()
+        returncode = result.wait()
+    except BaseException:
+        result.kill()
+        result.communicate()
+        raise
+    if returncode or completed != size:
+        detail = error.decode(errors='replace').strip()[:250]
+        raise ValueError(detail or 'The game archive could not be read completely.')
+    if last_reported != size:
+        progress('Reading the game archive…', size, size)
+
+
 def game_version(game):
     info = json.loads((game / 'app-info.json').read_text(encoding='utf-8'))
     version = info['Version']
@@ -120,17 +172,16 @@ def install(path, digest, progress, data=DATA, electron=ELECTRON):
         if installer_hash(source) != digest:
             raise ValueError('The installer changed during setup. Please select it again.')
         asar = temp / 'app.asar'
-        progress('Reading the game archive…')
         # libarchive can read the embedded 7z directly. Only accept the ASAR on stdout.
-        with asar.open('xb') as output:
-            result = subprocess.run(['bsdtar', '-xOf', source, 'resources/app.asar'],
-                                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE)
-        if result.returncode or asar.stat().st_size < 16:
+        extract_archive_member(source, 'resources/app.asar', asar, progress)
+        if asar.stat().st_size < 16:
             raise ValueError('No readable game archive found. Select the full PvZ2_GE.Setup installer.')
         source.unlink()
         progress('Extracting and verifying game files…')
         game = stage / 'game'
-        count = unpack_asar(asar, game)
+        count = unpack_asar(asar, game,
+                            lambda completed, total: progress('Extracting and verifying game files…',
+                                                              completed, total))
         asar.unlink()
         version = game_version(game)
         if not all((game / name).is_file() for name in ('renderer/index.html', 'renderer.js', 'renderer/src/settings.json')):

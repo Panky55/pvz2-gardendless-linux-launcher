@@ -1,19 +1,75 @@
 import io
+import hashlib
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 import setup_game as game
+from extract import unpack_asar
 
 
 def release(tag, asset='org.pvzge.Launcher.flatpak', **extra):
     return dict(tag_name=tag, assets=[{'name': asset}], **extra)
 
 
+def make_asar(files):
+    entries = {}
+    payload = bytearray()
+    for name, content in files.items():
+        entries[name] = {
+            'size': len(content),
+            'offset': str(len(payload)),
+            'integrity': {'algorithm': 'SHA256', 'hash': hashlib.sha256(content).hexdigest()},
+        }
+        payload.extend(content)
+    header = json.dumps({'files': entries}, separators=(',', ':')).encode()
+    padding = (-len(header)) % 4
+    payload_size = 4 + len(header) + padding
+    return (struct.pack('<4I', 4, payload_size + 4, payload_size, len(header)) + header
+            + b'\0' * padding + payload)
+
+
 class SetupTests(unittest.TestCase):
+    @patch('setup_game.subprocess.run')
+    def test_archive_member_size(self, run):
+        run.return_value.stdout = '-rw-r--r--  0 0 0 1024 Dec 31 1969 resources/app.asar\n'
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / 'test.asar'
+            progress = []
+            with patch('setup_game.subprocess.Popen') as popen:
+                process = popen.return_value
+                process.stdout.read.side_effect = [b'a' * 1024, b'']
+                process.stderr.read.return_value = b''
+                process.wait.return_value = 0
+                game.extract_archive_member(Path('installer.exe'), 'resources/app.asar', destination,
+                                            lambda *values: progress.append(values))
+            run.assert_called_once_with(['bsdtar', '-tvf', Path('installer.exe'), 'resources/app.asar'],
+                                        check=True, capture_output=True, text=True)
+            self.assertEqual(destination.stat().st_size, 1024)
+            self.assertEqual(progress[0], ('Reading the game archive…', 0, 1024))
+            self.assertEqual(progress[-1], ('Reading the game archive…', 1024, 1024))
+
+    def test_asar_extraction_reports_byte_progress(self):
+        files = {'first.bin': b'a' * 150_000, 'second.bin': b'b' * 80_000}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            archive = base / 'test.asar'
+            archive.write_bytes(make_asar(files))
+            updates = []
+            count = unpack_asar(archive, base / 'game', lambda done, total: updates.append((done, total)))
+            expected = sum(map(len, files.values()))
+            self.assertEqual(count, len(files))
+            self.assertTrue(updates)
+            self.assertEqual(updates[0], (0, expected))
+            self.assertEqual(updates[-1], (expected, expected))
+            self.assertEqual([done for done, _ in updates], sorted(done for done, _ in updates))
+            for name, content in files.items():
+                self.assertEqual((base / 'game' / name).read_bytes(), content)
+
     @patch('setup_game.urlopen')
     @patch('setup_game.LAUNCHER_VERSION', '0.1.0')
     def test_launcher_updates(self, fetch):

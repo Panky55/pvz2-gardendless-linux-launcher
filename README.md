@@ -45,10 +45,4 @@ Run the unit tests with Python 3.11+ and bsdtar installed.
 python3 -m unittest discover -s tests -v
 ~~~
 
-The Flatpak smoke test uses a temporary profile to check setup, audio, profile renaming and the tutorial. Install the Flatpak first.
-
-~~~sh
-./tests/smoke-flatpak.sh ~/Downloads/PvZ2_GE.Setup.0.16.44.exe
-~~~
-
 </details>

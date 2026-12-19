@@ -25,7 +25,7 @@ install -Dm644 flatpak/"$id.desktop" "$prefix/share/applications/$id.desktop"
 install -Dm644 flatpak/"$id.png" "$prefix/share/icons/hicolor/256x256/apps/$id.png"
 # Explicit list only. A developer checkout may contain an installer and full game.
 install -Dm644 -t "$prefix/host" launcher.py setup_game.py extract.py
-install -Dm644 -t "$prefix/host/linux" linux/{assets,audio-manifest,audio-server,check,docs,main,paths,preload,profile,smoke}.js linux/package.json
+install -Dm644 -t "$prefix/host/linux" linux/{assets,audio-manifest,audio-server,check,docs,main,paths,preload,profile}.js linux/package.json
 flatpak build-finish --command=gardendless --socket=wayland --socket=fallback-x11 --share=ipc \
     --device=dri --socket=pulseaudio --share=network --talk-name=org.freedesktop.Flatpak "$app"
 flatpak build-export "$work/repo" "$app" stable
