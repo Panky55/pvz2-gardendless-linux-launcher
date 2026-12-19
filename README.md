@@ -1,6 +1,6 @@
 # PvZ2 Gardendless for Linux
 
-Unofficial Flatpak launcher for x86-64 Linux.
+Unofficial Flatpak launcher for x86-64 Linux. Developed mainly due to the other launcher performing terrible on my nvidia gpu
 
 ## Setup
 
